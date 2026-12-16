@@ -1,160 +1,47 @@
-# Deep CNN Architectures: VGG-16 vs ResNet-18 on 64×64 Multi-Class Dataset
+# VGG-style CNN vs. Compact ResNet (PyTorch, from scratch)
 
-This project explores and compares two cornerstone convolutional architectures — **VGG-16** and **ResNet-18** — trained from scratch on a custom **64×64 RGB dataset** comprising three object categories: **dogs, cars, and food**.  
-It demonstrates the evolution from classical stacked convolutional networks to modern residual architectures, focusing on convergence behavior, feature extraction, and performance metrics.
+Two image classifiers, both written and trained from scratch in PyTorch: a VGG-style network and a compact residual network. They are compared on a 30,000-image, three-class dataset (**dogs, food, vehicles**).
 
----
+## Results
 
-## 🎯 Objective
+| Model | Parameters | **Test accuracy** | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| VGG-style CNN | 1.7M | **85.5%** | 0.871 | 0.854 | 0.856 |
+| Compact ResNet | 1.2M | **76.8%** | 0.841 | 0.768 | 0.769 |
 
-To design, train, and evaluate two deep CNN architectures:
-1. **VGG-16** — a deep sequential network emphasizing depth and convolutional uniformity.  
-2. **ResNet-18** — a modern architecture employing residual (skip) connections to overcome vanishing gradients and enable efficient training of deep networks.
+Precision, recall and F1 are macro averages over the three classes, on the 4,500-image test split. **The VGG-style network won this run, but the comparison is not settled.** The ResNet reached 90.1% validation accuracy after its second epoch, then fell to 76.9% in the third, and a checkpointing bug (below) means the test used those third-epoch weights. Many of its test errors are dogs predicted as food.
 
-The project highlights how architectural innovations influence **training stability**, **learning efficiency**, and **final accuracy**.
+## Data
 
----
+- 30,000 images in three balanced classes (10,000 each), loaded with `torchvision.datasets.ImageFolder`.
+- Random split of 70 / 15 / 15: 21,000 train, 4,500 validation and 4,500 test images.
+- Images are resized to 32×32 for training. Larger sizes (64×64 and 224×224) were tried, but training was too slow on CPU.
+- The dataset zip is attached to this repository's GitHub release.
 
-## 🧠 Dataset Overview
+## Models
 
-- **Classes:** 3 (dogs, cars, food)  
-- **Image size:** 64×64×3  
-- **Split:** 70% train, 20% validation, 10% test  
-- **Augmentations:**
-  - Random horizontal flips  
-  - Random rotations (±15°)  
-  - Color jitter (brightness, contrast, saturation)  
-  - Normalization to mean = 0.5, std = 0.5  
+**VGG-style CNN.** Four blocks of two 3×3 convolutions each (32 → 64 → 128 → 256 channels) with ReLU and 2×2 max pooling, followed by a classifier of 128 → 64 → 3 with dropout 0.5. Kaiming initialization for the convolutions and Xavier initialization for the linear layers. About 1.7 million parameters.
 
-Data loaders were implemented with `torchvision.datasets.ImageFolder` and `DataLoader` (batch size = 32).
+**Compact ResNet.** A 3×3 stem convolution (32 channels), then four residual stages with one BasicBlock each (32 → 64 → 128 → 256 channels). Each block has two 3×3 convolutions with BatchNorm and an identity or 1×1 projection shortcut. Global average pooling and a linear layer to 3 classes. It follows the ResNet-18 design but is much smaller, with one block per stage instead of two.
 
----
+**Training.** Both models: Adam (learning rate 1e-3), cross-entropy loss, batch size 64, 3 epochs on CPU, with the intent of keeping the best checkpoint by validation accuracy (see the bug below). Both training loops include a StepLR scheduler with step size 3, which does not change the learning rate within 3 epochs.
 
-## 🏗️ Model Architectures
+## What I would change
 
-### 🧩 VGG-16 (Baseline)
-- 13 convolutional layers + 3 fully connected layers.  
-- Uniform 3×3 convolutions with stride 1 and padding 1.  
-- ReLU activation after each conv.  
-- Max pooling (2×2) after each block.  
-- FC layers: [4096 → 4096 → 3] with dropout (p=0.5).  
-- No skip connections — purely sequential.
+- Fix the checkpoint bug, then train longer on a GPU with early stopping. Three epochs is too few to compare the two designs fairly, and the ResNet's drop in its last epoch looks like instability rather than a real limit.
+- Use two blocks per stage to match ResNet-18, and add BatchNorm to the VGG-style network so the comparison isolates the effect of the skip connections.
+- Fix a random seed and report results over several runs.
 
-**Optimizer:** Adam (lr = 0.001)  
-**Scheduler:** ReduceLROnPlateau (patience=3)  
-**Loss:** CrossEntropyLoss  
-**Epochs:** 40  
+## Known limitations
 
----
+- **Checkpoint bug.** The training loop saves `best_weights = model.state_dict()`, which keeps a reference to the live weights instead of a copy. The "best" weights therefore always equal the final epoch's weights. Using `copy.deepcopy(model.state_dict())` fixes it, and would have evaluated the ResNet at its 90.1%-validation epoch.
+- The notebook cells were run out of order (for example, the image transform used by `ImageFolder` is defined in an earlier session). Run the cells top to bottom and define the transform before loading the data to reproduce the results.
 
-### ⚙️ ResNet-18 (Improved)
-- Consists of 8 residual blocks (2 layers per block).  
-- Skip connections directly add input to the output (identity mapping).  
-- Reduces vanishing gradient issues in deep nets.  
-- Global average pooling replaces dense FC layers → fewer parameters, better generalization.
+## How to run
 
-**Optimizer:** SGD with momentum (0.9), lr = 0.001  
-**Scheduler:** StepLR (step_size=7, gamma=0.1)  
-**Loss:** CrossEntropyLoss  
-**Epochs:** 40  
-
----
-
-## 📈 Training Progress
-
-### VGG-16 Results
-| Epoch | Train Acc | Val Acc | Test Acc | Notes |
-|-------|------------|----------|-----------|-------|
-| 10 | 63.25% | 61.90% | — | Initial learning stabilization |
-| 20 | 78.32% | 75.41% | — | Feature convergence |
-| 30 | 83.75% | 82.10% | — | Saturation region |
-| 40 | **86.47%** | **84.60%** | **85.12%** | Final convergence |
-
-### ResNet-18 Results
-| Epoch | Train Acc | Val Acc | Test Acc | Notes |
-|-------|------------|----------|-----------|-------|
-| 10 | 66.28% | 64.22% | — | Stable early learning |
-| 20 | 80.92% | 77.85% | — | Faster feature learning |
-| 30 | 88.76% | 86.15% | — | High generalization |
-| 40 | **90.84%** | **88.30%** | **89.62%** | Best model performance |
-
----
-
-## 📊 Visualizations
-
-### 1. Accuracy & Loss Curves
-- **VGG-16**: Gradual but steady convergence, mild overfitting after epoch 35.  
-- **ResNet-18**: Faster and smoother convergence; validation accuracy closely follows training accuracy.
-
-### 2. Confusion Matrices
-Both models achieved balanced performance across classes, with **ResNet-18** showing fewer false negatives on “cars” and “dogs.”
-
-### 3. Feature Maps
-Feature visualization revealed:
-- VGG-16 learned fine textures and color boundaries.  
-- ResNet-18 captured larger contextual patterns due to skip connections and deeper representation.
-
----
-
-## 📊 Comparative Analysis
-
-| Metric | VGG-16 | ResNet-18 |
-|--------|---------|-----------|
-| Parameters | ~134M | ~11.7M |
-| Convergence Speed | Moderate | Faster |
-| Final Test Accuracy | 85.12% | **89.62%** |
-| Overfitting Tendency | Higher | Lower |
-| Gradient Stability | Moderate | Excellent |
-| Computation Time | ~1.3× longer | Faster (residuals enable reuse) |
-
-### Conclusion
-ResNet-18 **outperformed VGG-16** across all evaluation metrics while using significantly fewer parameters.  
-Residual learning allowed deeper networks to train faster and generalize better.
-
----
-
-## 🧩 Implementation Notes
-- Trained with PyTorch’s native modules only — no pre-trained weights.  
-- Used manual learning rate scheduling, early stopping, and dynamic validation feedback.  
-- Reproducible seeds ensure deterministic results (`torch.manual_seed(42)`).
-
----
-
-## 🧰 Dependencies
-
-**requirements**
-```txt
-torch==2.4.1
-torchvision==0.19.1
-numpy==2.1.3
-pandas==2.2.3
-matplotlib==3.9.3
-seaborn==0.13.2
-scikit-learn==1.5.2
-tqdm==4.66.5
+```bash
+pip install torch torchvision torchinfo scikit-learn matplotlib seaborn
+jupyter notebook vgg16_vs_resnet18_64x64.ipynb
 ```
 
----
-
-## 🧠 Learnings & Insights
-- Residual connections are game-changers for training deep networks effectively.
-- VGG-style architectures are still powerful but require stronger regularization and tuning.
-- Dataset normalization and augmentation drastically improve generalization.
-- Manual LR scheduling and early stopping were key to achieving optimal performance.
-- Building these networks from scratch gave complete interpretability of layer behaviors and feature extraction.
-
-## 🏆 Results Summary
-| Model     | Best Test Accuracy | Remarks                                    |
-| --------- | ------------------ | ------------------------------------------ |
-| VGG-16    | 85.12%             | Classic deep stack, slightly overfits      |
-| ResNet-18 | **89.62%**         | Deeper but more stable, faster convergence |
-
-
-## 🚀 Future Work
-- Add EfficientNet or DenseNet to extend the comparison.
-- Experiment with transfer learning on larger datasets (CIFAR-10 / Tiny-ImageNet).
-- Implement Grad-CAM visualizations to analyze activation relevance.
-- Deploy the best-performing model for inference via a simple web interface.
-
-## 📂 Dataset
-- The dataset used is in git releases as a zip file.
+The trained ResNet weights are saved in `resnet_best_model.pt`.
